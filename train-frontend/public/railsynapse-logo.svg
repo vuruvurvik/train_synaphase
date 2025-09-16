@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 220 60">
+  <!-- Track lines -->
+  <rect x="10" y="25" width="200" height="4" fill="#1e1b4b"/>
+  <rect x="10" y="35" width="200" height="4" fill="#1e1b4b"/>
+
+  <!-- Sleepers -->
+  <g stroke="#06b6d4" stroke-width="3">
+    <line x1="20" y1="22" x2="20" y2="42"/>
+    <line x1="50" y1="22" x2="50" y2="42"/>
+    <line x1="80" y1="22" x2="80" y2="42"/>
+    <line x1="110" y1="22" x2="110" y2="42"/>
+    <line x1="140" y1="22" x2="140" y2="42"/>
+    <line x1="170" y1="22" x2="170" y2="42"/>
+    <line x1="200" y1="22" x2="200" y2="42"/>
+  </g>
+
+  <!-- Synapse node -->
+  <circle cx="110" cy="30" r="16" fill="#06b6d4" opacity="0.2"/>
+  <circle cx="110" cy="30" r="8" fill="#06b6d4"/>
+  <circle cx="95" cy="18" r="4" fill="#f59e0b"/>
+  <circle cx="125" cy="18" r="4" fill="#10b981"/>
+  <circle cx="95" cy="42" r="4" fill="#7c4dff"/>
+  <circle cx="125" cy="42" r="4" fill="#ef4444"/>
+
+  <!-- Title text -->
+  <text x="10" y="15" font-family="Inter, sans-serif" font-size="14" font-weight="700" fill="#1e1b4b">
+    RailSynapse
+  </text>
+</svg>

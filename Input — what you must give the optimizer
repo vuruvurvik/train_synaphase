@@ -1,0 +1,224 @@
+Input — what you must give the optimizer
+
+The optimizer expects a collection of trains, each with a route (sequence of resources / junctions) and timing/priorities.
+
+Each train object contains:
+
+id (string) — unique train identifier (e.g., "T1").
+
+r (int) — earliest arrival time to the first resource (minutes since horizon start). Train cannot start before r.
+
+sched (int) — scheduled (timetable) start time at the first resource (minutes).
+
+w (int) — priority weight (higher means more important to avoid delay).
+
+route (list of segment objects) — ordered sequence of required resource usages.
+Each segment:
+
+res (string) — resource id (e.g., "J1", "Platform3", "Block12").
+
+p (int) — processing / occupancy time at that resource (minutes).
+
+travel (int, optional) — transit time to reach the next resource after exiting current (minutes). Default 0.
+
+Global arguments:
+
+horizon (int) — planning window in minutes (e.g., 60). Limits variable domains and pruning.
+
+time_limit_seconds (int) — solver search time cap (practical deployments use small caps, e.g., 2–10s).
+
+Important notes:
+
+Times are integer minutes in the provided code. You can scale for seconds if needed.
+
+All inputs must be realistic (p determined by section length & permitted speed, r from telemetry/timetable).
+
+B. Output — exactly what the optimizer returns
+
+The solver returns a JSON-like dictionary with these keys:
+
+status (string)
+
+"OPTIMAL" — solver found proven optimal solution.
+
+"FEASIBLE" — found a valid (possibly not provably optimal) solution.
+
+"FALLBACK_GREEDY" — solver did not produce results; greedy baseline used.
+
+objective (number)
+
+Weighted sum of delays: sum_i (w_i * delay_i). Lower is better. (If fallback used, this shows greedy objective.)
+
+schedule (list) — one entry per usage (train visit to a resource). Each entry:
+
+train (string) — train id.
+
+idx (int) — index in the train route (0 = first segment).
+
+res (string) — resource id.
+
+start (int) — planned start time at this resource (minutes).
+
+exit (int) — planned exit time (start + p).
+
+p (int) — processing time at that resource (echo of input).
+
+The schedule list fully specifies when each train will occupy each resource — this is the canonical resource allocation.
+
+delays (object) — per-train delay measured at the first route segment:
+
+key = train id, value = max(0, start_first - sched) (minutes).
+
+Example fields in returned JSON:
+
+{
+  "status": "OPTIMAL",
+  "objective": 45.0,
+  "schedule": [
+    {"train":"T1","idx":0,"res":"J1","start":5,"exit":11,"p":6},
+    {"train":"T2","idx":0,"res":"J1","start":11,"exit":16,"p":5},
+    {"train":"T1","idx":1,"res":"J2","start":14,"exit":18,"p":4}
+  ],
+  "delays": {"T1":5, "T2":1}
+}
+
+C. What we declare / decide from this output (operational actions and meaning)
+
+The optimizer output is actionable. Here’s what it declares and what you should do with each piece:
+
+1. Resource occupancy schedule (per schedule entry)
+
+Declaration: Train X will occupy resource R from start to exit.
+Actionable commands you can issue:
+
+Clear route / signal: issue CLEAR ROUTE X R at T = start to the interlocking/signal system.
+
+Hold instruction: send HOLD X at resource R_prev until time = start to the preceding block or loop.
+
+Platform allocation: if resource is a platform, confirm platform reservation from start to exit.
+
+Engineering/maintenance coordination: mark resource as blocked/exempt during other times.
+
+Why this matters: This is the definitive plan of who will use which track/platform and when — prevents conflicting allocations.
+
+2. Per-train start & exit times / end-to-end sequencing
+
+Declaration: The sequence/order of trains on each resource (implicitly given by start times).
+Actionable derived outputs:
+
+Precedence pairs (derived): for any two usages on same resource, compare start times to know who runs first.
+
+Communication text for controllers: e.g., “Give precedence to T1 through Junction J1 at 05:00 — hold T2 at Loop2 until 05:11.”
+
+Why: Controllers need a clear command (who to authorize and who to hold).
+
+3. Delays per train & objective (weighted delay)
+
+Declaration: How much each train is delayed relative to the timetable, and the total priority-weighted impact.
+Actionable uses:
+
+KPIs & dashboard metrics: average delay, 95th percentile, weighted-delay trend.
+
+Acceptance criteria: only apply recommendations if objective improves by X% vs baseline, or if high-priority trains saved.
+
+Escalation: if critical train delay > threshold, notify operations center.
+
+Why: Helps decide whether to accept optimizer suggestions and quantify trade-offs.
+
+4. Confidence & fallback info
+
+Declaration: status tells you if the output is solver-refined (OPTIMAL/FEASIBLE) or fallback (FALLBACK_GREEDY).
+Actionable behavior:
+
+If OPTIMAL, operator can accept with higher confidence.
+
+If FALLBACK_GREEDY, show it as a quick heuristic suggestion (label “heuristic recommendation”) and optionally request re-optimize with higher time limit.
+
+Why: Human-in-the-loop must know trust level.
+
+5. Safety & rule compliance
+
+Declaration (implicit): The solver respects the constraints built into the model:
+
+Non-overlap on the same resource (no two trains occupy same resource simultaneously).
+
+Train route order preserved (start_{k+1} >= exit_k + travel_k).
+
+Earliest arrival respected (start_first >= r).
+
+Actionable check: Always run the solver outputs through the safety & interlocking rule engine before executing commands to ensure interlocking-level safety constraints beyond the optimization model (e.g., local signalling interlocks).
+
+Small worked example (to connect input → output → action)
+
+Input (single train pair):
+
+[
+  {"id":"T1","r":0,"sched":0,"w":10, "route":[{"res":"J1","p":6,"travel":2},{"res":"J2","p":4}]},
+  {"id":"T2","r":1,"sched":1,"w":2,  "route":[{"res":"J1","p":5,"travel":3}]}
+]
+
+
+Optimized Output (excerpt):
+
+"schedule": [
+  {"train":"T1","idx":0,"res":"J1","start":0,"exit":6},
+  {"train":"T2","idx":0,"res":"J1","start":6,"exit":11},
+  {"train":"T1","idx":1,"res":"J2","start":8,"exit":12}
+],
+"delays": {"T1":0,"T2":5},
+"objective": 10  // e.g., 10 = 10*0 + 2*5
+
+
+Declared actions:
+
+At time 00:00, clear J1 for T1.
+
+Hold T2 at previous loop until 06:00.
+
+Allocate J2 for T1 starting 08:00.
+
+Why this schedule? T1 has higher weight (priority) so optimizer keeps it earlier; T2 is delayed 5 minutes (low weight).
+
+Practical guidance: how to use the output in the real control loop
+
+Immediate apply (low-latency): use greedy schedule for instant decisions.
+
+Display & explain: show CP result with KPIs + delta vs greedy (e.g., “saves 6 weighted-minutes by delaying F789”).
+
+Safety check: pass to rule engine (interlocking) before issuing switch/signal commands.
+
+Controller confirmation: require manual acceptance (or auto-apply for low-risk actions under thresholds).
+
+Execute & audit: on apply, record: recommendation id, chosen action, controller id, timestamp.
+
+Re-optimize periodically or when a new disruptive event occurs (train broken down, late arrival).
+
+JSON input / output schema (concise)
+
+Input (example schema fragment)
+
+{
+  "horizon": 120,
+  "time_limit_seconds": 6,
+  "trains": [
+    {
+      "id": "T1",
+      "r": 0,
+      "sched": 0,
+      "w": 10,
+      "route": [{"res":"J1","p":6,"travel":2}, {"res":"J2","p":4}]
+    }
+  ]
+}
+
+
+Output (example schema fragment)
+
+{
+  "status": "OPTIMAL",
+  "objective": 45.0,
+  "schedule": [
+    {"train":"T1","idx":0,"res":"J1","start":0,"exit":6,"p":6}
+  ],
+  "delays": {"T1":0}
+}
